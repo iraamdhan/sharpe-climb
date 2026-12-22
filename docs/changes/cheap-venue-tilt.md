@@ -1,0 +1,3 @@
+# Cheap-venue tilt and anchor-heavy reference
+
+The finished book is tilted away from the 25 bps Raydium pools toward the 4 bps Orca pools (expensive weights scaled by 0.85, then the book rescaled to the same gross), the daily reference leans fully on the anchor book (ANCHOR_W 1.0, RAW_HEAD_W 0.9), the execution band widens to 3.5 with a higher stressed reference weight, the joint book holds closer to its reference (REFERENCE 90), and the challenger prices trading costs higher (CM_BASE 0.24). On the 32 public samples this lifts Sharpe by about 0.36 over the head with slightly lower turnover, and the gain survives doubled costs.
