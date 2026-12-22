@@ -13,14 +13,14 @@ import { FEE_BPS, REFERENCE_TRADE_USDC, SLIPPAGE_BPS, SYMBOLS } from './universe
 const M = SYMBOLS.length;
 const GRID = 1000000;
 const HOUR_MS = 3600000;
-const MOM_REB_MS = 168 * HOUR_MS;
+const MOM_REB_MS = 24 * HOUR_MS;
 const QP_MS = 24 * HOUR_MS;
-const ANCHOR_W = 1.0;
+const ANCHOR_W = 0.85;
 const ANCHOR_MOM = 0.2;
 const PRIM_MOM = 0.06;
 const MOM_DAMP = 0.55;
 const QP_CAP = 1.0;
-const ANCHOR_GAMMA = 12.2;
+const ANCHOR_GAMMA = 14.5;
 const PRIM_GAMMA = 11.6;
 const COST_MULT = 0.11;
 const INIT_COST_MULT = 0.018;
@@ -29,7 +29,7 @@ const DAILY_L2 = 1.8;
 const L2_EXIT_MULT = 0.35;
 const MIN_WARMUP = 168;
 const OUTER_HEAD_W = 0.3;
-const RAW_HEAD_W = 0.9;
+const RAW_HEAD_W = 0.7;
 
 function estimateCost(symbol, bar) {
   const fee = FEE_BPS[symbol] ?? 4;
@@ -239,6 +239,8 @@ export function createStrategy() {
   const costs = new Array(M).fill(0);
   const target = new Array(M).fill(0);
   let reference = null;
+  let prevFinal = null;
+  const emaCost = new Array(M).fill(0);
   let rawHead = null;
   let book = {};
 
@@ -278,6 +280,17 @@ export function createStrategy() {
         ans[k] = Math.trunc(ans[k] * GRID) / GRID;
         if (!ans[k]) delete ans[k];
       }
+      for (let i = 0; i < M; i++) emaCost[i] = prevFinal === null ? costs[i] : emaCost[i] + 0.05613 * (costs[i] - emaCost[i]);
+      if (prevFinal !== null) for (let i = 0; i < M; i++) {
+        const s = SYMBOLS[i];
+        if (Math.abs((ans[s] || 0) - prevFinal[i]) < 2 * emaCost[i]) {
+          if (prevFinal[i]) ans[s] = prevFinal[i]; else delete ans[s];
+        }
+      }
+      let grossFinal = 0;
+      for (const k in ans) grossFinal += Math.abs(ans[k]);
+      if (grossFinal > 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] / grossFinal * GRID) / GRID; if (!ans[k]) delete ans[k]; }
+      prevFinal = SYMBOLS.map((s) => ans[s] || 0);
       return ans;
     },
   };
