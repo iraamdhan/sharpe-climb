@@ -15,7 +15,7 @@ const GRID = 1000000;
 const HOUR_MS = 3600000;
 const MOM_REB_MS = 168 * HOUR_MS;
 const QP_MS = 24 * HOUR_MS;
-const ANCHOR_W = 0.35;
+const ANCHOR_W = 1.0;
 const ANCHOR_MOM = 0.2;
 const PRIM_MOM = 0.06;
 const MOM_DAMP = 0.55;
@@ -29,7 +29,7 @@ const DAILY_L2 = 1.8;
 const L2_EXIT_MULT = 0.35;
 const MIN_WARMUP = 168;
 const OUTER_HEAD_W = 0.3;
-const RAW_HEAD_W = 0.5;
+const RAW_HEAD_W = 0.9;
 
 function estimateCost(symbol, bar) {
   const fee = FEE_BPS[symbol] ?? 4;
@@ -265,7 +265,20 @@ export function createStrategy() {
         book = quantiseWeights(execute(forecast, reference, rawHead, costs, hour.t));
       }
       const final = joint.decide((hour.t / HOUR_MS) % 24, costs, book);
-      return final ? quantiseWeights(final) : { ...book };
+      const ans = final ? quantiseWeights(final) : { ...book };
+      // Raydium pools charge 25 bps against Orca's 4: tilt the finished book toward the cheap
+      // venues, then rescale so gross exposure is unchanged.
+      let grossBefore = 0;
+      let grossAfter = 0;
+      for (const k in ans) grossBefore += Math.abs(ans[k]);
+      for (const k of ['FARTCOIN', 'POPCAT', 'RAY', 'SOL', 'WIF']) if (ans[k]) ans[k] *= 0.85;
+      for (const k in ans) grossAfter += Math.abs(ans[k]);
+      if (grossAfter > 0) for (const k in ans) ans[k] *= grossBefore / grossAfter;
+      for (const k in ans) {
+        ans[k] = Math.trunc(ans[k] * GRID) / GRID;
+        if (!ans[k]) delete ans[k];
+      }
+      return ans;
     },
   };
 }
