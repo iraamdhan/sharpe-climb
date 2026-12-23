@@ -3,11 +3,13 @@ import { SYMBOLS } from './universe.js';
 import { clip, dot } from './posterior.js';
 
 const REF_CALM = 0.57;
-const REF_STRESS = 0.55;
+const REF_STRESS = 0.38;
 const GAMMA = 26.5;
 const SYNC_GAMMA = 22.5;
 const JS_MULT = 1.35;
 const FEE_MULT = 1.25;
+// A rebalance smaller than BAND times the symbol's trading cost is not traded: at 1.4 the book still paid
+// fees and impact to chase moves too small to earn them back. 3.5 keeps those trades unmade.
 const BAND = 3.5;
 const STEP_DAY = 0.88;
 const STEP_INIT = 0.8;

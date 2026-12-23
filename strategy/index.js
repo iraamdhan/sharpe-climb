@@ -13,14 +13,14 @@ import { FEE_BPS, REFERENCE_TRADE_USDC, SLIPPAGE_BPS, SYMBOLS } from './universe
 const M = SYMBOLS.length;
 const GRID = 1000000;
 const HOUR_MS = 3600000;
-const MOM_REB_MS = 24 * HOUR_MS;
+const MOM_REB_MS = 168 * HOUR_MS;
 const QP_MS = 24 * HOUR_MS;
-const ANCHOR_W = 0.85;
+const ANCHOR_W = 0.6;
 const ANCHOR_MOM = 0.2;
 const PRIM_MOM = 0.06;
 const MOM_DAMP = 0.55;
 const QP_CAP = 1.0;
-const ANCHOR_GAMMA = 14.5;
+const ANCHOR_GAMMA = 12.2;
 const PRIM_GAMMA = 11.6;
 const COST_MULT = 0.11;
 const INIT_COST_MULT = 0.018;
@@ -29,7 +29,7 @@ const DAILY_L2 = 1.8;
 const L2_EXIT_MULT = 0.35;
 const MIN_WARMUP = 168;
 const OUTER_HEAD_W = 0.3;
-const RAW_HEAD_W = 0.7;
+const RAW_HEAD_W = 0.5;
 
 function estimateCost(symbol, bar) {
   const fee = FEE_BPS[symbol] ?? 4;
@@ -227,24 +227,23 @@ function blendReference(holder, drift, headVec, chalVec, weight, costs, tUse, la
   return quantiseWeights(holder.curBook);
 }
 
-// Raydium pools charge 25 bps against Orca's 4: tilt the finished book toward the cheap
-// venues, then rescale so gross exposure is unchanged. Then the no-trade band: rebalance a
-// symbol only when its target moved at least twice its (12h-EMA) per-unit trading cost;
-// smaller moves pay fee+impact without earning it back. Finally cap gross at 1.
-function finaliseBook(ans, costs, emaCost, prevFinal) {
+// Tilt toward the cheap (4 bps Orca) venues; hold symbols whose target moved less
+// than twice their 12h-EMA trading cost; cap gross at 1.
+function finaliseBook(ans, costs, state) {
   let grossBefore = 0, grossAfter = 0;
   for (const k in ans) grossBefore += Math.abs(ans[k]);
   for (const k of ['FARTCOIN', 'POPCAT', 'RAY', 'SOL', 'WIF']) if (ans[k]) ans[k] *= 0.85;
   for (const k in ans) grossAfter += Math.abs(ans[k]);
   if (grossAfter > 0) for (const k in ans) ans[k] *= grossBefore / grossAfter;
   for (const k in ans) { ans[k] = Math.trunc(ans[k] * GRID) / GRID; if (!ans[k]) delete ans[k]; }
-  for (let i = 0; i < M; i++) emaCost[i] = prevFinal === null ? costs[i] : emaCost[i] + 0.05613 * (costs[i] - emaCost[i]);
-  if (prevFinal !== null) for (let i = 0; i < M; i++) {
+  for (let i = 0; i < M; i++) state.ema[i] = state.prev === null ? costs[i] : state.ema[i] + 0.05613 * (costs[i] - state.ema[i]);
+  if (state.prev !== null) for (let i = 0; i < M; i++) {
     const s = SYMBOLS[i];
-    if (Math.abs((ans[s] || 0) - prevFinal[i]) < 2 * emaCost[i]) {
-      if (prevFinal[i]) ans[s] = prevFinal[i]; else delete ans[s];
+    if (Math.abs((ans[s] || 0) - state.prev[i]) < 2 * state.ema[i]) {
+      if (state.prev[i]) ans[s] = state.prev[i]; else delete ans[s];
     }
   }
+  state.prev = SYMBOLS.map((s) => ans[s] || 0);
   let grossFinal = 0;
   for (const k in ans) grossFinal += Math.abs(ans[k]);
   if (grossFinal > 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] / grossFinal * GRID) / GRID; if (!ans[k]) delete ans[k]; }
@@ -263,8 +262,7 @@ export function createStrategy() {
   const costs = new Array(M).fill(0);
   const target = new Array(M).fill(0);
   let reference = null;
-  let prevFinal = null;
-  const emaCost = new Array(M).fill(0);
+  const finState = { prev: null, ema: new Array(M).fill(0) };
   let rawHead = null;
   let book = {};
 
@@ -291,9 +289,7 @@ export function createStrategy() {
         book = quantiseWeights(execute(forecast, reference, rawHead, costs, hour.t));
       }
       const final = joint.decide((hour.t / HOUR_MS) % 24, costs, book);
-      const ans = finaliseBook(final ? quantiseWeights(final) : { ...book }, costs, emaCost, prevFinal);
-      prevFinal = SYMBOLS.map((s) => ans[s] || 0);
-      return ans;
+      return finaliseBook(final ? quantiseWeights(final) : { ...book }, costs, finState);
     },
   };
 }
