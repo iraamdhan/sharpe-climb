@@ -227,6 +227,30 @@ function blendReference(holder, drift, headVec, chalVec, weight, costs, tUse, la
   return quantiseWeights(holder.curBook);
 }
 
+// Raydium pools charge 25 bps against Orca's 4: tilt the finished book toward the cheap
+// venues, then rescale so gross exposure is unchanged. Then the no-trade band: rebalance a
+// symbol only when its target moved at least twice its (12h-EMA) per-unit trading cost;
+// smaller moves pay fee+impact without earning it back. Finally cap gross at 1.
+function finaliseBook(ans, costs, emaCost, prevFinal) {
+  let grossBefore = 0, grossAfter = 0;
+  for (const k in ans) grossBefore += Math.abs(ans[k]);
+  for (const k of ['FARTCOIN', 'POPCAT', 'RAY', 'SOL', 'WIF']) if (ans[k]) ans[k] *= 0.85;
+  for (const k in ans) grossAfter += Math.abs(ans[k]);
+  if (grossAfter > 0) for (const k in ans) ans[k] *= grossBefore / grossAfter;
+  for (const k in ans) { ans[k] = Math.trunc(ans[k] * GRID) / GRID; if (!ans[k]) delete ans[k]; }
+  for (let i = 0; i < M; i++) emaCost[i] = prevFinal === null ? costs[i] : emaCost[i] + 0.05613 * (costs[i] - emaCost[i]);
+  if (prevFinal !== null) for (let i = 0; i < M; i++) {
+    const s = SYMBOLS[i];
+    if (Math.abs((ans[s] || 0) - prevFinal[i]) < 2 * emaCost[i]) {
+      if (prevFinal[i]) ans[s] = prevFinal[i]; else delete ans[s];
+    }
+  }
+  let grossFinal = 0;
+  for (const k in ans) grossFinal += Math.abs(ans[k]);
+  if (grossFinal > 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] / grossFinal * GRID) / GRID; if (!ans[k]) delete ans[k]; }
+  return ans;
+}
+
 export function createStrategy() {
   const joint = createJointBook();
   const estimate = createForecast(joint);
@@ -267,26 +291,9 @@ export function createStrategy() {
         book = quantiseWeights(execute(forecast, reference, rawHead, costs, hour.t));
       }
       const final = joint.decide((hour.t / HOUR_MS) % 24, costs, book);
-      const ans = final ? quantiseWeights(final) : { ...book };
-      let grossBefore = 0, grossAfter = 0;
-      for (const k in ans) grossBefore += Math.abs(ans[k]);
-      for (const k of ['FARTCOIN', 'POPCAT', 'RAY', 'SOL', 'WIF']) if (ans[k]) ans[k] *= 0.85;
-      for (const k in ans) grossAfter += Math.abs(ans[k]);
-      if (grossAfter > 0) for (const k in ans) ans[k] *= grossBefore / grossAfter;
-      for (const k in ans) { ans[k] = Math.trunc(ans[k] * GRID) / GRID; if (!ans[k]) delete ans[k]; }
-      for (let i = 0; i < M; i++) emaCost[i] = prevFinal === null ? costs[i] : emaCost[i] + 0.05613 * (costs[i] - emaCost[i]);
-      if (prevFinal !== null) for (let i = 0; i < M; i++) {
-        const s = SYMBOLS[i];
-        if (Math.abs((ans[s] || 0) - prevFinal[i]) < 2 * emaCost[i]) {
-          if (prevFinal[i]) ans[s] = prevFinal[i]; else delete ans[s];
-        }
-      }
-      let grossFinal = 0;
-      for (const k in ans) grossFinal += Math.abs(ans[k]);
-      if (grossFinal > 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] / grossFinal * GRID) / GRID; if (!ans[k]) delete ans[k]; }
+      const ans = finaliseBook(final ? quantiseWeights(final) : { ...book }, costs, emaCost, prevFinal);
       prevFinal = SYMBOLS.map((s) => ans[s] || 0);
       return ans;
     },
   };
-  
 }
