@@ -227,8 +227,8 @@ function blendReference(holder, drift, headVec, chalVec, weight, costs, tUse, la
   return quantiseWeights(holder.curBook);
 }
 
-// Tilt toward the cheap (4 bps Orca) venues; hold symbols whose target moved less
-// than twice their 12h-EMA trading cost; cap gross at 1.
+// Tilt toward the cheap (4 bps Orca) venues, hold symbols whose target moved less than
+// twice their 12h-EMA trading cost, scale small books up toward 0.62 gross (<=1.15x).
 function finaliseBook(ans, costs, state) {
   let grossBefore = 0, grossAfter = 0;
   for (const k in ans) grossBefore += Math.abs(ans[k]);
@@ -244,6 +244,10 @@ function finaliseBook(ans, costs, state) {
     }
   }
   state.prev = SYMBOLS.map((s) => ans[s] || 0);
+  let gross = 0;
+  for (const k in ans) gross += Math.abs(ans[k]);
+  const factor = gross > 0 ? Math.min(1.15, Math.max(1, 0.62 / gross)) : 1;
+  if (factor !== 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] * factor * GRID) / GRID; if (!ans[k]) delete ans[k]; }
   let grossFinal = 0;
   for (const k in ans) grossFinal += Math.abs(ans[k]);
   if (grossFinal > 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] / grossFinal * GRID) / GRID; if (!ans[k]) delete ans[k]; }
