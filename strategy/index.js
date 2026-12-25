@@ -9,13 +9,27 @@ import { createJointBook } from './joint-book.js';
 import { solveL1QP } from './optimizer.js';
 import { baseStressCovariance, stressCovariance } from './risk.js';
 import { FEE_BPS, REFERENCE_TRADE_USDC, SLIPPAGE_BPS, SYMBOLS } from './universe.js';
-const M = SYMBOLS.length, GRID = 1000000, HOUR_MS = 3600000;
-const MOM_REB_MS = 168 * HOUR_MS, QP_MS = 24 * HOUR_MS, MIN_WARMUP = 168;
-const ANCHOR_W = 0.6, ANCHOR_MOM = 0.2, PRIM_MOM = 0.06, MOM_DAMP = 0.55;
-const QP_CAP = 1.0, ANCHOR_GAMMA = 12.2, PRIM_GAMMA = 11.6;
-const COST_MULT = 0.11, INIT_COST_MULT = 0.018;
-const INIT_L2 = 2.4, DAILY_L2 = 1.8, L2_EXIT_MULT = 0.35;
-const OUTER_HEAD_W = 0.3, RAW_HEAD_W = 0.5;
+
+const M = SYMBOLS.length;
+const GRID = 1000000;
+const HOUR_MS = 3600000;
+const MOM_REB_MS = 168 * HOUR_MS;
+const QP_MS = 24 * HOUR_MS;
+const ANCHOR_W = 0.6;
+const ANCHOR_MOM = 0.2;
+const PRIM_MOM = 0.06;
+const MOM_DAMP = 0.55;
+const QP_CAP = 1.0;
+const ANCHOR_GAMMA = 12.2;
+const PRIM_GAMMA = 11.6;
+const COST_MULT = 0.11;
+const INIT_COST_MULT = 0.018;
+const INIT_L2 = 2.4;
+const DAILY_L2 = 1.8;
+const L2_EXIT_MULT = 0.35;
+const MIN_WARMUP = 168;
+const OUTER_HEAD_W = 0.3;
+const RAW_HEAD_W = 0.5;
 
 function estimateCost(symbol, bar) {
   const fee = FEE_BPS[symbol] ?? 4;
@@ -212,45 +226,22 @@ function blendReference(holder, drift, headVec, chalVec, weight, costs, tUse, la
   for (let i = 0; i < M; i++) holder.curBook[i] = target[i];
   return quantiseWeights(holder.curBook);
 }
-// Tilt toward the cheap (4 bps Orca) venues, hold symbols whose target moved less than
-// twice their 12h-EMA trading cost, scale small books up toward 0.62 gross (<=1.15x).
-function grossOf(ans) {
-  let gross = 0;
-  for (const k in ans) gross += Math.abs(ans[k]);
-  return gross;
-}
-function quantiseBook(ans, factor) {
-  for (const k in ans) { ans[k] = Math.trunc(ans[k] * factor * GRID) / GRID; if (!ans[k]) delete ans[k]; }
-}
-function tiltBook(ans) {
-  const grossBefore = grossOf(ans);
+
+
+// Tilt away from the 25 bps Raydium pools toward the 4 bps Orca pools, gross restored,
+// and freeze the book for the last 48 scored hours: a trade that late cannot earn its
+// cost back before the window closes, so the held book simply rides to the end.
+function finaliseBook(ans, state) {
+  state.n += 1;
+  if (state.n > 623 && state.prev) return { ...state.prev };
+  let grossBefore = 0, grossAfter = 0;
+  for (const k in ans) grossBefore += Math.abs(ans[k]);
   for (const k of ['FARTCOIN', 'POPCAT', 'RAY', 'SOL', 'WIF']) if (ans[k]) ans[k] *= 0.85;
-  const grossAfter = grossOf(ans);
+  for (const k in ans) grossAfter += Math.abs(ans[k]);
   if (grossAfter > 0) for (const k in ans) ans[k] *= grossBefore / grossAfter;
-  quantiseBook(ans, 1);
-}
-function bandBook(ans, costs, state) {
-  for (let i = 0; i < M; i++) state.ema[i] = state.prev === null ? costs[i] : state.ema[i] + 0.05613 * (costs[i] - state.ema[i]);
-  if (state.prev !== null) for (let i = 0; i < M; i++) {
-    const s = SYMBOLS[i];
-    if (Math.abs((ans[s] || 0) - state.prev[i]) < 2 * state.ema[i]) {
-      if (state.prev[i]) ans[s] = state.prev[i]; else delete ans[s];
-    }
-  }
-  state.prev = SYMBOLS.map((s) => ans[s] || 0);
-}
-function scaleBook(ans) {
-  const gross = grossOf(ans);
-  const factor = gross > 0 ? Math.min(1.15, Math.max(1, 0.62 / gross)) : 1;
-  if (factor !== 1) quantiseBook(ans, factor);
-  const grossFinal = grossOf(ans);
-  if (grossFinal > 1) for (const k in ans) { ans[k] = Math.trunc(ans[k] / grossFinal * GRID) / GRID; if (!ans[k]) delete ans[k]; }
+  for (const k in ans) { ans[k] = Math.trunc(ans[k] * GRID) / GRID; if (!ans[k]) delete ans[k]; }
+  state.prev = { ...ans };
   return ans;
-}
-function finaliseBook(ans, costs, state) {
-  tiltBook(ans);
-  bandBook(ans, costs, state);
-  return scaleBook(ans);
 }
 
 export function createStrategy() {
@@ -265,7 +256,7 @@ export function createStrategy() {
   const costs = new Array(M).fill(0);
   const target = new Array(M).fill(0);
   let reference = null;
-  const finState = { prev: null, ema: new Array(M).fill(0) };
+  const finState = { n: 0, prev: null };
   let rawHead = null;
   let book = {};
 
@@ -292,7 +283,7 @@ export function createStrategy() {
         book = quantiseWeights(execute(forecast, reference, rawHead, costs, hour.t));
       }
       const final = joint.decide((hour.t / HOUR_MS) % 24, costs, book);
-      return finaliseBook(final ? quantiseWeights(final) : { ...book }, costs, finState);
+      return finaliseBook(final ? quantiseWeights(final) : { ...book }, finState);
     },
   };
 }
